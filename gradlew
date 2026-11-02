@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/bin/sh
 action="$1"
 target="$2"
 
@@ -34,3 +34,4 @@ else
     echo "Unknown task: $action $target"
     exit 1
 fi
+

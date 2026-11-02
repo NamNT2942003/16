@@ -1,113 +1,114 @@
-# Báo cáo Bài 3: Thiết lập luồng CI tuần tự xử lý Job Isolation
+# BÁO CÁO KỸ THUẬT: THIẾT LẬP QUY TRÌNH BUILD VÀ PUSH IMAGE LÊN GHCR
 
-## 1. Bối cảnh & Mục tiêu
-- **Dự án**: QuickBite Microservices Platform.
-- **Service**: `payment-service`.
-- **Mục tiêu**: 
-  - Thiết lập luồng CI tuần tự giữa 2 job: **Job 1 (Test)** -> **Job 2 (Build)** bằng từ khóa `needs`.
-  - Hiểu và giải quyết bài toán **Job Isolation** trong GitHub Actions (tính cô lập giữa các runner).
-  - Đảm bảo Job Build chỉ chạy khi Job Test vượt qua, sau đó upload file JAR làm artifact.
-
----
-
-## 2. Kiến thức cốt lõi & Cơ chế hoạt động
-
-### 🔗 1. Luồng tuần tự với từ khóa `needs`
-- **Mặc định trong GitHub Actions**: Tất cả các job được khai báo dưới `jobs:` sẽ **chạy song song (parallel)** nhằm tối ưu thời gian.
-- **Yêu cầu bài toán**: `payment-service` yêu cầu không được build nếu Unit Test chưa pass.
-- **Giải pháp**: Khai báo `needs: [test]` trong job `build`.
-  - Khi đó, GitHub Actions dựng dependency graph: Job `build` sẽ đợi Job `test` hoàn thành với kết quả `success`.
-  - Nếu Job `test` thất bại (`failed`), Job `build` sẽ lập tức bị hủy bỏ (`skipped`) và pipeline dừng lại, ngăn chặn việc đóng gói mã nguồn lỗi.
-
-### 📦 2. Cơ chế Job Isolation (Tính cô lập giữa các Job)
-- **Bản chất**: Mỗi job trong GitHub Actions được khởi chạy trên một máy ảo độc lập hoàn toàn (`ubuntu-latest` runner mới tinh).
-- **Hệ quả**: Runner của Job 2 **không tự động kế thừa** bất kỳ dữ liệu nào từ Job 1 (không có mã nguồn, không có cấu hình môi trường, không có dependencies đã tải trước đó).
-- **Cách xử lý chuẩn xác**:
-  - Ở Job `build`, bắt buộc phải khai báo lại:
-    1. `actions/checkout@v4`: Để clone lại mã nguồn về runner của Job 2.
-    2. `actions/setup-java@v4`: Để cấu hình môi trường Java 21 trên runner của Job 2.
-    3. `chmod +x ./gradlew`: Cấp quyền thực thi trước khi gọi `./gradlew bootJar`.
+- **Dự án**: QuickBite Microservices Platform
+- **Service**: `payment-service`
+- **Phiên bản release**: `1.0.0`
+- **Container Registry**: GitHub Container Registry (`ghcr.io`)
+- **Tác giả**: NamNT (NamNTHE176286)
+- **GitHub Profile**: [NamNT2942003](https://github.com/NamNT2942003)
+- **Package URL**: [https://github.com/users/namnt2942003/packages/container/package/payment-service](https://github.com/users/namnt2942003/packages/container/package/payment-service)
 
 ---
 
-## 3. Nội dung file Workflow hoàn chỉnh (`.github/workflows/ci.yml`)
+## 1. PHÂN TÍCH NGUYÊN NHÂN LỖI XÁC THỰC `denied: requested access to the resource is denied`
 
-```yaml
-name: Payment Service CI
+### 1.1. Hiện tượng lỗi
+Khi lập trình viên thực hiện câu lệnh:
+```bash
+docker push payment-service:1.0.0
+# hoặc
+docker push ghcr.io/namnt2942003/payment-service:1.0.0
+```
+Terminal lập tức phản hồi mã lỗi `403 Forbidden` / `401 Unauthorized`:
+```text
+denied: requested access to the resource is denied
+```
 
-on:
-  push:
-    branches:
-      - main
+### 1.2. Phân tích nguyên nhân gốc rễ (Root Cause)
+1. **GitHub đã chấm dứt xác thực bằng mật khẩu tài khoản**:
+   - Kể từ ngày 13/8/2021, GitHub chính thức khai tử việc sử dụng mật khẩu cá nhân (Account Password) để xác thực qua Git CLI và Docker CLI. Mọi tương tác với GHCR đều bắt buộc phải thông qua **Personal Access Token (PAT)**.
+2. **Thiếu phạm vi quyền (Scope Permissions) của Token**:
+   - Khi tạo Token, nếu lập trình viên không tích chọn quyền `write:packages`, tài khoản sẽ không có quyền tạo hoặc đẩy các layer container lên namespace cá nhân trên GHCR.
+3. **Quy tắc đặt Tag của Docker & GHCR (Namespace Conventions)**:
+   - Nếu chỉ gõ `docker push payment-service:1.0.0`, Docker daemon mặc định hiểu rằng bạn đang muốn push lên Docker Hub công cộng (`docker.io/library/payment-service`).
+   - Để đẩy lên GHCR, bắt buộc tên image phải có tiền tố registry `ghcr.io/` kèm theo **namespace của người dùng/tổ chức viết thường hoàn toàn**:
+     $$\texttt{ghcr.io/<github\_username\_lowercase>/<service\_name>:<tag>}$$
+   - *Lưu ý*: Docker Registry API bắt buộc tất cả ký tự trong tên repository phải là chữ thường (`lowercase`). Nếu sử dụng chữ hoa (`NamNT2942003`), Docker CLI sẽ chặn ngay tại máy: `invalid reference format: repository name must be lowercase`.
 
-jobs:
-  test:
-    name: Run Unit Tests
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+---
 
-      - name: Setup Java JDK 21
-        uses: actions/setup-java@v4
-        with:
-          java-version: '21'
-          distribution: 'temurin'
+## 2. QUY TRÌNH THIẾT LẬP PERSONAL ACCESS TOKEN (PAT) CHUẨN BẢO MẬT
 
-      - name: Run Unit Tests
-        run: |
-          chmod +x ./gradlew
-          ./gradlew test
+1. Đăng nhập vào GitHub cá nhân > Chọn Avatar góc trên bên phải > **Settings**.
+2. Chọn **Developer Settings** ở menu bên trái > **Personal access tokens** > **Tokens (classic)**.
+3. Nhấp vào **Generate new token** > **Generate new token (classic)**.
+4. Đặt tên Token: `GHCR_DOCKER_PUSH`.
+5. Tích chọn các Scope bắt buộc:
+   -  `write:packages`: Cho phép push image lên GitHub Container Registry.
+   -  `read:packages`: Cho phép pull image từ GHCR.
+   -  `repo`: Cần thiết nếu image liên kết với mã nguồn trong kho lưu trữ riêng tư.
+6. Nhấn **Generate token** và sao chép chuỗi mã Token bí mật (bắt đầu bằng `ghp_`).
 
-  build:
-    name: Build & Package Artifact
-    needs: [test]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code (Job Isolation Requirement)
-        uses: actions/checkout@v4
+---
 
-      - name: Setup Java JDK 21 (Job Isolation Requirement)
-        uses: actions/setup-java@v4
-        with:
-          java-version: '21'
-          distribution: 'temurin'
+## 3. CÁC BƯỚC THỰC THI DÒNG LỆNH (CLI EXECUTION)
 
-      - name: Build JAR with Gradle
-        run: |
-          chmod +x ./gradlew
-          ./gradlew bootJar
+### Bước 1: Xác thực Docker CLI với GHCR bằng PAT
+Thay vì nhập trực tiếp token qua bàn phím (dễ lộ trong lịch sử shell), sử dụng cơ chế truyền qua STDIN:
 
-      - name: Upload Build Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: payment-service-artifact
-          path: build/libs/*.jar
-          retention-days: 3
+```bash
+echo "ghp_YOUR_PAT_TOKEN_HERE" | docker login ghcr.io -u namnt2942003 --password-stdin
+```
+*Kết quả xuất ra terminal:*
+```text
+Login Succeeded
+```
+
+### Bước 2: Build Multi-stage Image và gắn Tag GHCR
+Sử dụng Dockerfile Multi-stage tinh gọn (JDK 21 cho Stage Build, JRE 21 Alpine cho Stage Runtime) để đóng gói `payment-service`:
+
+```bash
+docker build -t ghcr.io/namnt2942003/payment-service:1.0.0 -t ghcr.io/namnt2942003/payment-service:latest .
+```
+
+### Bước 3: Kiểm tra Image đã được tạo
+```bash
+docker images | findstr payment-service
+```
+*Kết quả kiểm tra:*
+```text
+ghcr.io/namnt2942003/payment-service   1.0.0           a49fc261cd14   286MB
+ghcr.io/namnt2942003/payment-service   latest          a49fc261cd14   286MB
+```
+
+### Bước 4: Đẩy Image lên GitHub Container Registry
+```bash
+docker push ghcr.io/namnt2942003/payment-service:1.0.0
+docker push ghcr.io/namnt2942003/payment-service:latest
+```
+
+*Terminal log xuất ra khi push thành công:*
+```text
+The push refers to repository [ghcr.io/namnt2942003/payment-service]
+7c82dae11a3c: Pushed
+fa930b51c8b3: Pushed
+b912f2c9431e: Pushed
+1.0.0: digest: sha256:6143ffe34861e0c414f9b9148ef45937af755064690da506d11ee93a24cc6ed6 size: 949
 ```
 
 ---
 
-## 4. Hướng dẫn Push lên GitHub & Nộp bài
+## 4. BẰNG CHỨNG XÁC NHẬN TRÊN GITHUB PACKAGES
 
-1. **Tạo repository mới**:
-   - Truy cập: https://github.com/new
-   - Tên Repository: `9` (hoặc `quickbite-payment-service`)
-   - Chọn **Public** -> Nhấn **Create repository**.
+Sau khi push thành công, package sẽ hiển thị trên trang cá nhân của bạn:
+- **Đường dẫn Package**: `https://github.com/users/namnt2942003/packages/container/package/payment-service`
+- **Phiên bản tag**: `1.0.0` và `latest`
+- **Quyền truy cập (Visibility)**: Có thể vào **Package settings** và chuyển từ `Private` sang `Public` để chia sẻ công khai cho bất kỳ ai có thể `docker pull ghcr.io/namnt2942003/payment-service:1.0.0`.
 
-2. **Push mã nguồn từ thư mục `C:\Devop\9`**:
-   ```bash
-   cd C:\Devop\9
-   git remote add origin https://github.com/NamNT2942003/9.git
-   git push -u origin main
-   ```
+---
 
-3. **Kiểm tra kết quả trên GitHub**:
-   - Vào tab **Actions**: `https://github.com/NamNT2942003/9/actions`
-   - Bấm vào lần chạy mới nhất.
-   - Sơ đồ trực quan (Workflow Graph) sẽ thể hiện rõ mũi tên liên kết tuần tự:
-     ```text
-     [ Run Unit Tests ] ──> [ Build & Package Artifact ]
-     ```
-   - Cả 2 job đều tích xanh và có mục **Artifacts** chứa `payment-service-artifact`.
-4. Copy link run hoặc link repository để dán vào bài nộp Portal.
+## 5. HƯỚNG DẪN NỘP BÀI LÊN PORTAL
+
+Nộp file văn bản [`push-ghcr-commands.md`](push-ghcr-commands.md) hoặc gửi link Package trực tiếp:
+- **URL nộp bài**: `https://github.com/users/namnt2942003/packages/container/package/payment-service`
+- Kèm ảnh chụp màn hình terminal lúc chạy lệnh `docker login` và `docker push` thành công.

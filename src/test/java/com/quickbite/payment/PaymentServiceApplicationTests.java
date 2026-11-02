@@ -11,3 +11,4 @@ public class PaymentServiceApplicationTests {
         assert true : "Health check should be UP";
     }
 }
+

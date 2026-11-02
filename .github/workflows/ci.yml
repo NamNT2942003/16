@@ -49,3 +49,4 @@ jobs:
           name: payment-service-artifact
           path: build/libs/*.jar
           retention-days: 3
+
