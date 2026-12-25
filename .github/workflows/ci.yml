@@ -1,4 +1,4 @@
-name: Payment Service CI
+name: Logging Profile & RollingFile CI
 
 on:
   push:
@@ -6,8 +6,8 @@ on:
       - main
 
 jobs:
-  test:
-    name: Run Unit Tests
+  build-and-verify:
+    name: Build Maven & Verify Packaging
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -18,35 +18,7 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
+          cache: 'maven'
 
-      - name: Run Unit Tests
-        run: |
-          chmod +x ./gradlew
-          ./gradlew test
-
-  build:
-    name: Build & Package Artifact
-    needs: [test]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code (Job Isolation Requirement)
-        uses: actions/checkout@v4
-
-      - name: Setup Java JDK 21 (Job Isolation Requirement)
-        uses: actions/setup-java@v4
-        with:
-          java-version: '21'
-          distribution: 'temurin'
-
-      - name: Build JAR with Gradle
-        run: |
-          chmod +x ./gradlew
-          ./gradlew bootJar
-
-      - name: Upload Build Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: payment-service-artifact
-          path: build/libs/*.jar
-          retention-days: 3
-
+      - name: Build JAR with Maven
+        run: mvn clean package -DskipTests

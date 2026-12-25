@@ -1,114 +1,109 @@
-# BÁO CÁO KỸ THUẬT: THIẾT LẬP QUY TRÌNH BUILD VÀ PUSH IMAGE LÊN GHCR
+# BÀI TẬP THỰC HÀNH LOGGING VỚI SPRING BOOT & LOGBACK
 
-- **Dự án**: QuickBite Microservices Platform
-- **Service**: `payment-service`
-- **Phiên bản release**: `1.0.0`
-- **Container Registry**: GitHub Container Registry (`ghcr.io`)
-- **Tác giả**: NamNT (NamNTHE176286)
-- **GitHub Profile**: [NamNT2942003](https://github.com/NamNT2942003)
-- **Package URL**: [https://github.com/users/namnt2942003/packages/container/package/payment-service](https://github.com/users/namnt2942003/packages/container/package/payment-service)
+- **Tác giả**: NamNT (`NamNTHE176286`)
+- **Repository**: [https://github.com/NamNT2942003/16](https://github.com/NamNT2942003/16)
+- **Công nghệ**: Java 21, Spring Boot 3.4.4, Logback, Spring Profiles, Maven
 
 ---
 
-## 1. PHÂN TÍCH NGUYÊN NHÂN LỖI XÁC THỰC `denied: requested access to the resource is denied`
+## Cấu trúc thư mục dự án
 
-### 1.1. Hiện tượng lỗi
-Khi lập trình viên thực hiện câu lệnh:
-```bash
-docker push payment-service:1.0.0
-# hoặc
-docker push ghcr.io/namnt2942003/payment-service:1.0.0
-```
-Terminal lập tức phản hồi mã lỗi `403 Forbidden` / `401 Unauthorized`:
 ```text
-denied: requested access to the resource is denied
+├── .github/workflows/ci.yml
+├── Dockerfile
+├── pom.xml
+└── src/main/
+    ├── java/com/example/
+    │   └── LoggingDemoApplication.java
+    └── resources/
+        ├── application.yml
+        ├── application-dev.yml
+        ├── application-prod.yml
+        └── logback-spring.xml
 ```
 
-### 1.2. Phân tích nguyên nhân gốc rễ (Root Cause)
-1. **GitHub đã chấm dứt xác thực bằng mật khẩu tài khoản**:
-   - Kể từ ngày 13/8/2021, GitHub chính thức khai tử việc sử dụng mật khẩu cá nhân (Account Password) để xác thực qua Git CLI và Docker CLI. Mọi tương tác với GHCR đều bắt buộc phải thông qua **Personal Access Token (PAT)**.
-2. **Thiếu phạm vi quyền (Scope Permissions) của Token**:
-   - Khi tạo Token, nếu lập trình viên không tích chọn quyền `write:packages`, tài khoản sẽ không có quyền tạo hoặc đẩy các layer container lên namespace cá nhân trên GHCR.
-3. **Quy tắc đặt Tag của Docker & GHCR (Namespace Conventions)**:
-   - Nếu chỉ gõ `docker push payment-service:1.0.0`, Docker daemon mặc định hiểu rằng bạn đang muốn push lên Docker Hub công cộng (`docker.io/library/payment-service`).
-   - Để đẩy lên GHCR, bắt buộc tên image phải có tiền tố registry `ghcr.io/` kèm theo **namespace của người dùng/tổ chức viết thường hoàn toàn**:
-     $$\texttt{ghcr.io/<github\_username\_lowercase>/<service\_name>:<tag>}$$
-   - *Lưu ý*: Docker Registry API bắt buộc tất cả ký tự trong tên repository phải là chữ thường (`lowercase`). Nếu sử dụng chữ hoa (`NamNT2942003`), Docker CLI sẽ chặn ngay tại máy: `invalid reference format: repository name must be lowercase`.
-
 ---
 
-## 2. QUY TRÌNH THIẾT LẬP PERSONAL ACCESS TOKEN (PAT) CHUẨN BẢO MẬT
+## Bài tập 1: Cấu hình Log Level phân biệt môi trường (`dev` vs `prod`)
 
-1. Đăng nhập vào GitHub cá nhân > Chọn Avatar góc trên bên phải > **Settings**.
-2. Chọn **Developer Settings** ở menu bên trái > **Personal access tokens** > **Tokens (classic)**.
-3. Nhấp vào **Generate new token** > **Generate new token (classic)**.
-4. Đặt tên Token: `GHCR_DOCKER_PUSH`.
-5. Tích chọn các Scope bắt buộc:
-   -  `write:packages`: Cho phép push image lên GitHub Container Registry.
-   -  `read:packages`: Cho phép pull image từ GHCR.
-   -  `repo`: Cần thiết nếu image liên kết với mã nguồn trong kho lưu trữ riêng tư.
-6. Nhấn **Generate token** và sao chép chuỗi mã Token bí mật (bắt đầu bằng `ghp_`).
+### 1. Vấn đề nghiệp vụ
+Cấu hình cứng `root: DEBUG` và `com.example: TRACE` trong `application.yml` dùng chung khiến môi trường Production sinh hơn 10GB log/ngày, gây nguy cơ đầy ổ cứng và downtime.
 
----
+### 2. Giải pháp triển khai
+- **`src/main/resources/application.yml`**: Loại bỏ hoàn toàn cấu hình `logging.level` fix cứng, chỉ giữ cấu hình chung của ứng dụng (`server.port`, `spring.application.name`).
+- **`src/main/resources/application-dev.yml`**: Cấu hình chi tiết cho môi trường phát triển:
+  ```yaml
+  logging:
+    level:
+      root: DEBUG
+  ```
+- **`src/main/resources/application-prod.yml`**: Giới hạn mức log an toàn cho môi trường Production:
+  ```yaml
+  logging:
+    level:
+      root: INFO
+      com.example: INFO
+  ```
 
-## 3. CÁC BƯỚC THỰC THI DÒNG LỆNH (CLI EXECUTION)
-
-### Bước 1: Xác thực Docker CLI với GHCR bằng PAT
-Thay vì nhập trực tiếp token qua bàn phím (dễ lộ trong lịch sử shell), sử dụng cơ chế truyền qua STDIN:
-
+### 3. Lệnh chạy kiểm chứng với profile `prod`
 ```bash
-echo "ghp_YOUR_PAT_TOKEN_HERE" | docker login ghcr.io -u namnt2942003 --password-stdin
+mvn clean package -DskipTests
+java -jar target/logging-profile-demo-0.0.1-SNAPSHOT.jar --spring.profiles.active=prod
 ```
-*Kết quả xuất ra terminal:*
+*(Hoặc dùng Maven plugin: `mvn spring-boot:run -Dspring-boot.run.profiles=prod`)*
+
+### 4. Kết quả thực tế trên Console & File Log (`prod`)
+Chỉ các log từ mức `INFO` trở lên (`INFO`, `WARN`, `ERROR`) được xuất ra; toàn bộ log `DEBUG` và `TRACE` đều bị chặn:
 ```text
-Login Succeeded
-```
-
-### Bước 2: Build Multi-stage Image và gắn Tag GHCR
-Sử dụng Dockerfile Multi-stage tinh gọn (JDK 21 cho Stage Build, JRE 21 Alpine cho Stage Runtime) để đóng gói `payment-service`:
-
-```bash
-docker build -t ghcr.io/namnt2942003/payment-service:1.0.0 -t ghcr.io/namnt2942003/payment-service:latest .
-```
-
-### Bước 3: Kiểm tra Image đã được tạo
-```bash
-docker images | findstr payment-service
-```
-*Kết quả kiểm tra:*
-```text
-ghcr.io/namnt2942003/payment-service   1.0.0           a49fc261cd14   286MB
-ghcr.io/namnt2942003/payment-service   latest          a49fc261cd14   286MB
-```
-
-### Bước 4: Đẩy Image lên GitHub Container Registry
-```bash
-docker push ghcr.io/namnt2942003/payment-service:1.0.0
-docker push ghcr.io/namnt2942003/payment-service:latest
-```
-
-*Terminal log xuất ra khi push thành công:*
-```text
-The push refers to repository [ghcr.io/namnt2942003/payment-service]
-7c82dae11a3c: Pushed
-fa930b51c8b3: Pushed
-b912f2c9431e: Pushed
-1.0.0: digest: sha256:6143ffe34861e0c414f9b9148ef45937af755064690da506d11ee93a24cc6ed6 size: 949
+2026-12-25 09:49:04 [main] INFO  com.example.LoggingDemoApplication - Starting LoggingDemoApplication v0.0.1-SNAPSHOT using Java 21.0.10
+2026-12-25 09:49:04 [main] INFO  com.example.LoggingDemoApplication - The following 1 profile is active: "prod"
+2026-12-25 09:49:05 [main] INFO  o.s.b.w.e.tomcat.TomcatWebServer - Tomcat started on port 8084 (http) with context path '/'
+2026-12-25 09:49:05 [main] INFO  com.example.LoggingDemoApplication - Started LoggingDemoApplication in 1.726 seconds (process running for 2.074)
+2026-12-25 09:49:05 [main] INFO  com.example.LoggingDemoApplication - [com.example] INFO log  - Ung dung hoat dong binh thuong
+2026-12-25 09:49:05 [main] WARN  com.example.LoggingDemoApplication - [com.example] WARN log  - Canh bao nhe
+2026-12-25 09:49:05 [main] ERROR com.example.LoggingDemoApplication - [com.example] ERROR log - Loi nghiep vu mau
 ```
 
 ---
 
-## 4. BẰNG CHỨNG XÁC NHẬN TRÊN GITHUB PACKAGES
+## Bài tập 2: Ghi Log ra file cuộn (`RollingFileAppender`)
 
-Sau khi push thành công, package sẽ hiển thị trên trang cá nhân của bạn:
-- **Đường dẫn Package**: `https://github.com/users/namnt2942003/packages/container/package/payment-service`
-- **Phiên bản tag**: `1.0.0` và `latest`
-- **Quyền truy cập (Visibility)**: Có thể vào **Package settings** và chuyển từ `Private` sang `Public` để chia sẻ công khai cho bất kỳ ai có thể `docker pull ghcr.io/namnt2942003/payment-service:1.0.0`.
+### 1. Vấn đề nghiệp vụ
+Sử dụng `ch.qos.logback.core.FileAppender` ghi dồn toàn bộ log vào một file `logs/app.log` duy nhất khiến file phình lên tới 50GB sau một tháng, không thể mở đọc hoặc tra cứu sự cố.
 
----
+### 2. Giải pháp triển khai (`src/main/resources/logback-spring.xml`)
+- Chuyển từ `FileAppender` sang `ch.qos.logback.core.rolling.RollingFileAppender`.
+- Cấu hình `SizeAndTimeBasedRollingPolicy`:
+  - `fileNamePattern`: `logs/app-%d{yyyy-MM-dd}.%i.log` -> Tự động cắt file theo ngày và theo chỉ số `%i` (`app-2026-12-25.0.log`, `app-2026-12-25.1.log`, ...) khi vượt dung lượng.
+  - `maxFileSize`: `10MB` -> Giới hạn tối đa 10MB cho mỗi file log.
+  - `maxHistory`: `30` -> Tự động dọn dẹp các file log cũ quá 30 ngày.
 
-## 5. HƯỚNG DẪN NỘP BÀI LÊN PORTAL
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
 
-Nộp file văn bản [`push-ghcr-commands.md`](push-ghcr-commands.md) hoặc gửi link Package trực tiếp:
-- **URL nộp bài**: `https://github.com/users/namnt2942003/packages/container/package/payment-service`
-- Kèm ảnh chụp màn hình terminal lúc chạy lệnh `docker login` và `docker push` thành công.
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>logs/app.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>logs/app-%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxFileSize>10MB</maxFileSize>
+            <maxHistory>30</maxHistory>
+        </rollingPolicy>
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE" />
+        <appender-ref ref="FILE" />
+    </root>
+
+</configuration>
+```
