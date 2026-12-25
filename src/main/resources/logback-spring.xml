@@ -1,36 +1,50 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <configuration>
 
-    <!-- Bai tap 5: Console hien thi pattern co [%X{traceId}] -->
-    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
-        <encoder>
-            <pattern>%d [%thread] %level [%X{traceId}] - %msg%n</pattern>
-        </encoder>
-    </appender>
+    <!-- =====================================================================
+         PROFILE DEV: Ghi ra Console dang plaintext, bat mau sac ANSI + traceId
+         ===================================================================== -->
+    <springProfile name="dev">
+        <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder>
+                <pattern>%green(%d{yyyy-MM-dd HH:mm:ss.SSS}) %highlight(%-5level) %magenta([%15.15t]) %yellow([traceId=%X{traceId:-SYSTEM}]) %cyan(%-40.40logger{36}) - %msg%n</pattern>
+                <charset>UTF-8</charset>
+            </encoder>
+        </appender>
 
-    <!-- Bai tap 2 + 3 + 4: RollingFile (10MB, 30 ngay) + JSON LogstashEncoder + Custom Fields -->
-    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
-        <file>logs/app.log</file>
-        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
-            <fileNamePattern>logs/app-%d{yyyy-MM-dd}.%i.log</fileNamePattern>
-            <maxFileSize>10MB</maxFileSize>
-            <maxHistory>30</maxHistory>
-        </rollingPolicy>
-        <encoder class="net.logstash.logback.encoder.LogstashEncoder">
-            <customFields>{"app_name":"order-service", "env":"production"}</customFields>
-        </encoder>
-    </appender>
+        <root level="INFO">
+            <appender-ref ref="CONSOLE" />
+        </root>
+    </springProfile>
 
-    <!-- Bai tap 6: Boc FILE vao AsyncAppender (queueSize=512, discardingThreshold=0) -->
-    <appender name="ASYNC_FILE" class="ch.qos.logback.classic.AsyncAppender">
-        <queueSize>512</queueSize>
-        <discardingThreshold>0</discardingThreshold>
-        <appender-ref ref="FILE" />
-    </appender>
+    <!-- =====================================================================
+         PROFILE PROD: RollingFileAppender + LogstashEncoder (JSON) + AsyncAppender
+         ===================================================================== -->
+    <springProfile name="prod">
+        <appender name="JSON_ROLLING_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+            <file>logs/app.json</file>
+            <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+                <fileNamePattern>logs/app-%d{yyyy-MM-dd}.%i.json</fileNamePattern>
+                <maxFileSize>10MB</maxFileSize>
+                <maxHistory>30</maxHistory>
+                <totalSizeCap>1GB</totalSizeCap>
+            </rollingPolicy>
+            <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+                <includeMdcKeyName>traceId</includeMdcKeyName>
+                <customFields>{"app_name":"ecommerce-order-service", "env":"production"}</customFields>
+            </encoder>
+        </appender>
 
-    <root level="INFO">
-        <appender-ref ref="CONSOLE" />
-        <appender-ref ref="ASYNC_FILE" />
-    </root>
+        <appender name="ASYNC_JSON_FILE" class="ch.qos.logback.classic.AsyncAppender">
+            <queueSize>512</queueSize>
+            <discardingThreshold>0</discardingThreshold>
+            <neverBlock>false</neverBlock>
+            <appender-ref ref="JSON_ROLLING_FILE" />
+        </appender>
+
+        <root level="INFO">
+            <appender-ref ref="ASYNC_JSON_FILE" />
+        </root>
+    </springProfile>
 
 </configuration>

@@ -1,3 +1,9 @@
+spring:
+  output:
+    ansi:
+      enabled: ALWAYS
+
 logging:
   level:
-    root: DEBUG
+    root: INFO
+    com.example: DEBUG

@@ -1,5 +1,6 @@
 package com.example.interceptor;
 
+import com.example.filter.TraceIdFilter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.MDC;
@@ -11,18 +12,23 @@ import java.util.UUID;
 @Component
 public class RequestInterceptor implements HandlerInterceptor {
 
-    private static final String TRACE_ID_KEY = "traceId";
+    private static final String CREATED_BY_INTERCEPTOR_ATTR = "MDC_CREATED_BY_INTERCEPTOR";
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
-        String uuid = UUID.randomUUID().toString();
-        MDC.put(TRACE_ID_KEY, uuid);
-        response.setHeader("X-Trace-Id", uuid);
+        if (MDC.get(TraceIdFilter.TRACE_ID_KEY) == null) {
+            String uuid = UUID.randomUUID().toString();
+            MDC.put(TraceIdFilter.TRACE_ID_KEY, uuid);
+            response.setHeader(TraceIdFilter.TRACE_ID_HEADER, uuid);
+            request.setAttribute(CREATED_BY_INTERCEPTOR_ATTR, Boolean.TRUE);
+        }
         return true;
     }
 
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
-        MDC.remove(TRACE_ID_KEY);
+        if (Boolean.TRUE.equals(request.getAttribute(CREATED_BY_INTERCEPTOR_ATTR))) {
+            MDC.remove(TraceIdFilter.TRACE_ID_KEY);
+        }
     }
 }
