@@ -15,7 +15,7 @@
     <artifactId>logging-profile-demo</artifactId>
     <version>0.0.1-SNAPSHOT</version>
     <name>logging-profile-demo</name>
-    <description>Spring Boot Logback Profile Configuration Demo (Dev vs Prod)</description>
+    <description>Spring Boot Logback Advanced Exercises (Profiles, RollingFile, JSON, CustomFields, MDC, AsyncAppender)</description>
 
     <properties>
         <java.version>21</java.version>
@@ -26,6 +26,11 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>net.logstash.logback</groupId>
+            <artifactId>logstash-logback-encoder</artifactId>
+            <version>8.0</version>
         </dependency>
     </dependencies>
 
